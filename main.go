@@ -30,7 +30,7 @@ func logger(enabled bool, next http.Handler) http.Handler {
 
 		rec := &statusRecorder{
 			ResponseWriter: w,
-			status:          200,
+			status:         200,
 		}
 
 		next.ServeHTTP(rec, r)
@@ -54,6 +54,22 @@ func addCORS(resp *http.Response) error {
 	return nil
 }
 
+func getClientIP(req *http.Request) string {
+	if xff := req.Header.Get("X-Forwarded-For"); xff != "" {
+		if idx := strings.Index(xff, ","); idx != -1 {
+			return strings.TrimSpace(xff[:idx])
+		}
+		return strings.TrimSpace(xff)
+	}
+	if req.RemoteAddr != "" {
+		if idx := strings.LastIndex(req.RemoteAddr, ":"); idx != -1 {
+			return req.RemoteAddr[:idx]
+		}
+		return req.RemoteAddr
+	}
+	return ""
+}
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -62,12 +78,12 @@ func main() {
 
 	logging := strings.ToLower(os.Getenv("LOGGING")) == "true"
 
-	assetsURL, err := url.Parse("http://us-assets.i.posthog.com")
+	assetsURL, err := url.Parse("https://us-assets.i.posthog.com")
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	apiURL, err := url.Parse("http://us.i.posthog.com")
+	apiURL, err := url.Parse("https://us.i.posthog.com")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -76,15 +92,23 @@ func main() {
 	apiProxy := httputil.NewSingleHostReverseProxy(apiURL)
 
 	assetsProxy.Director = func(req *http.Request) {
+		clientIP := getClientIP(req)
 		req.URL.Scheme = assetsURL.Scheme
 		req.URL.Host = assetsURL.Host
 		req.Host = assetsURL.Host
+		if clientIP != "" {
+			req.Header.Set("X-Forwarded-For", clientIP)
+		}
 	}
 
 	apiProxy.Director = func(req *http.Request) {
+		clientIP := getClientIP(req)
 		req.URL.Scheme = apiURL.Scheme
 		req.URL.Host = apiURL.Host
 		req.Host = apiURL.Host
+		if clientIP != "" {
+			req.Header.Set("X-Forwarded-For", clientIP)
+		}
 	}
 
 	assetsProxy.ModifyResponse = addCORS
